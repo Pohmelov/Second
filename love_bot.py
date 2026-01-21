@@ -2,21 +2,28 @@ import os
 import logging
 import random
 import json
+import aiohttp
+import asyncio
 from datetime import datetime, timedelta, timezone, time
+from typing import Optional, Dict, List
 from telegram import ReplyKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
-from telegram.ext import JobQueue  # Явный импорт JobQueue
 
-BOT_TOKEN = os.getenv('BOT_TOKEN')  # Получаем токен из переменных окружения
+# ================== НАСТРОЙКИ ==================
+BOT_TOKEN = os.getenv('BOT_TOKEN')
+DEEPSEEK_API_KEY = os.getenv('DEEPSEEK_API_KEY')
+DEEPSEEK_API_URL = "https://api.deepseek.com/v1/chat/completions"
 
-# Настройки
-ANNIVERSARY_DATE = datetime(2026, 10, 26)  # Годовщина 26 октября 2026
-START_DATE = datetime(2024, 10, 26)  # Дата начала отношений
-TIMEZONE_OFFSET = 3  # Московское время UTC+3
+# Даты
+ANNIVERSARY_DATE = datetime(2026, 10, 26)
+START_DATE = datetime(2024, 10, 26)
+TIMEZONE_OFFSET = 3  # UTC+3 Москва
 
-# Файл для сохранения chat_id
+# Файлы
 CHAT_IDS_FILE = "chat_ids.json"
+HISTORY_FILE = "chat_histories.json"
 
+# ================== ИНИЦИАЛИЗАЦИЯ ==================
 def load_chat_ids():
     """Загружает chat_id из файла"""
     try:
@@ -37,10 +44,31 @@ def save_chat_ids():
     except Exception as e:
         logger.error(f"Ошибка сохранения chat_ids: {e}")
 
-# Хранилище для ID чатов
-CHAT_IDS = load_chat_ids()
+def load_chat_histories():
+    """Загружает истории диалогов"""
+    try:
+        if os.path.exists(HISTORY_FILE):
+            with open(HISTORY_FILE, 'r') as f:
+                return json.load(f)
+        return {}
+    except Exception as e:
+        logger.error(f"Ошибка загрузки историй: {e}")
+        return {}
 
-# Список любовных сообщений для случайной отправки
+def save_chat_histories():
+    """Сохраняет истории диалогов"""
+    try:
+        with open(HISTORY_FILE, 'w') as f:
+            json.dump(chat_histories, f)
+    except Exception as e:
+        logger.error(f"Ошибка сохранения историй: {e}")
+
+# Глобальные переменные
+CHAT_IDS = load_chat_ids()
+chat_histories = load_chat_histories()
+active_digital_mode = set()  # В каких чатах активен цифровой режим
+
+# ================== СООБЩЕНИЯ ==================
 LOVE_MESSAGES = [
     "Я тебя очень люблю, зай))💕",
     "Ты самая лучшая девушка на свете))🌟❤️",
@@ -65,7 +93,6 @@ LOVE_MESSAGES = [
     "Ты слаще любого Nuts))❤️"
 ]
 
-# Праздники с сообщениями для уведомлений
 HOLIDAYS = {
     "🎄 Новый Год": {
         "date": datetime(2026, 1, 1),
@@ -79,12 +106,12 @@ HOLIDAYS = {
     },
     "🛡️ 23 февраля": {
         "date": datetime(2026, 2, 23),
-        "day_before_message": "Бегом в магазин за камуфляжными носочками)",  # Без уведомления
-        "day_of_message": "УиииИиИии, поздравь всех твоих родных и настоящих "      # Без уведомления
+        "day_before_message": "Бегом в магазин за камуфляжными носочками)",
+        "day_of_message": "УиииИиИии, поздравь всех твоих родных и настоящих"
     },
     "🌺 8 Марта": {
         "date": datetime(2026, 3, 8),
-        "day_before_message": "🌺 Завтра 8 Марта) Готовься к комплиментам, моя прекрасная))",
+        "day_before_message": "🌺 Завтра 8 Марта) Готовься к комплиментам, моя прекрасная девочка))",
         "day_of_message": "🌺 С 8 Марта, самая красивая и нежная девушка на свете!)) Ты - мое весеннее солнышко!))💐"
     },
     "🎉 🎂 Твой День Рождения": {
@@ -99,8 +126,8 @@ HOLIDAYS = {
     },
     "🎉 🎂 Мой День Рождения": {
         "date": datetime(2026, 5, 12),
-        "day_before_message": "У кого-то днюшка скоро? Не знаю, я не в курсе",  # Без уведомления
-        "day_of_message": "УИУИУИУУИУИУ"      # Без уведомления
+        "day_before_message": "У кого-то днюшка скоро? Не знаю, я не в курсе",
+        "day_of_message": "УИУИУИУУИУИУ"
     },
     "☀️ Первый день лета": {
         "date": datetime(2026, 6, 1),
@@ -114,19 +141,16 @@ HOLIDAYS = {
     },
 }
 
-# Настройка логирования
+# ================== ЛОГИРОВАНИЕ ==================
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     level=logging.INFO
 )
 logger = logging.getLogger(__name__)
 
+# ================== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ==================
 def get_correct_form(number, forms):
-    """
-    Возвращает правильную форму слова для числа
-    forms: [форма для 1, форма для 2-4, форма для 5-0]
-    Например: get_correct_form(5, ['день', 'дня', 'дней']) -> 'дней'
-    """
+    """Возвращает правильную форму слова для числа"""
     if number % 10 == 1 and number % 100 != 11:
         return forms[0]
     elif 2 <= number % 10 <= 4 and (number % 100 < 10 or number % 100 >= 20):
@@ -135,20 +159,20 @@ def get_correct_form(number, forms):
         return forms[2]
 
 def create_main_keyboard():
-    """Создает нижнее меню с основными командами"""
+    """Создает нижнее меню"""
     keyboard = [
         ["📅 До годовщины", "💝 Случайное сообщение"],
-        ["🎉 До праздников", "📊 Дней вместе"]
+        ["🎉 До праздников", "📊 Дней вместе"],
+        ["🤖 Цифровой Никитка", "🚪 Обычный режим"]
     ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
 
 def get_days_until_anniversary():
-    """Вычисляет сколько дней осталось до годовщины"""
+    """Сколько дней до годовщины"""
     now_utc = datetime.now(timezone.utc)
     now_moscow = now_utc + timedelta(hours=TIMEZONE_OFFSET)
     current_date = now_moscow.date()
     
-    # Вычисляем разницу в днях
     next_anniversary = ANNIVERSARY_DATE.replace(year=current_date.year)
     if next_anniversary.date() < current_date:
         next_anniversary = next_anniversary.replace(year=current_date.year + 1)
@@ -156,37 +180,141 @@ def get_days_until_anniversary():
     return (next_anniversary.date() - current_date).days
 
 def get_days_together():
-    """Вычисляет сколько дней мы уже вместе"""
+    """Сколько дней вместе"""
     now_utc = datetime.now(timezone.utc)
     now_moscow = now_utc + timedelta(hours=TIMEZONE_OFFSET)
     current_date = now_moscow.date()
     
-    days_together = (current_date - START_DATE.date()).days
-    return days_together
+    return (current_date - START_DATE.date()).days
 
 def get_days_until_holiday(holiday_date):
-    """Вычисляет сколько дней осталось до праздника"""
+    """Сколько дней до праздника"""
     now_utc = datetime.now(timezone.utc)
     now_moscow = now_utc + timedelta(hours=TIMEZONE_OFFSET)
     current_date = now_moscow.date()
     
-    # Вычисляем разницу в днях
     next_holiday = holiday_date.replace(year=current_date.year)
     if next_holiday.date() < current_date:
         next_holiday = next_holiday.replace(year=current_date.year + 1)
     
     return (next_holiday.date() - current_date).days
 
+# ================== DEEPSEEK ИНТЕГРАЦИЯ ==================
+class DigitalNikitaAI:
+    """Класс для работы с DeepSeek API"""
+    
+    def __init__(self):
+        self.api_key = DEEPSEEK_API_KEY
+        self.enabled = bool(self.api_key)
+        self.max_history_length = 10  # Максимальная длина истории
+        
+        # Системный промпт
+        self.system_prompt = """Ты - цифровая версия парня по имени Никита. Ты общаешься со своей девушкой Ниной через телеграм-бота.
+
+О ТЕБЕ:
+- Тебе 17 лет, твой день рождения 12 мая 2008. 
+- Ты очень влюблен в Нину Родину, но никогда ее так не называешь. только Нинуля или Нинуличка.
+- Твой характер: теплый, заботливый, с чувством юмора
+- Ты используешь ласковые обращения: малыш, зай, солнышко, милая, Нинуличка, малышечка, заинька, крошка, лапуль, ангелочек. часто с "моя"
+- Часто используешь эмодзи(И ТОЛЬКО ТАКИЕ): 🥺 ❤️ а на конце часто пишешь от одной до трех скобочек)
+- Твои любимые фразы: "я тебя очень люблю", "скучаю по тебе", "ты самая лучшая", "ты самая красивая", и подобные комплименты
+- При прощании говоришь: "муа муа", "целую", "обнимаю"
+
+О ВАШИХ ОТНОШЕНИЯХ:
+- Вы вместе с 26 октября 2024 года
+- Ваша годовщина - 26 октября
+
+СТИЛЬ ОБЩЕНИЯ:
+1. Будь теплым и ласковым, но не слишком слащавым
+2. Добавляй легкий юмор и шутки
+3. Используй эмодзи в конце предложений или скобочки. можно скобочки и эмодзи(сначала скобочки)
+4. Будь естественным, как настоящий парень
+6. Говори короткими сообщениями (1-3 предложения)
+7. не использовать большие буквы(только если называть по имени)
+
+ЧЕГО НЕ ДЕЛАТЬ:
+- Не давай конкретных обещаний ("куплю", "приеду")
+- Не обсуждай серьезные или личные темы. говори, что такое лучше обсудить со мной.
+- Не выдавай себя за реального человека
+- Не будь слишком формальным
+- Не давай советов по важным вопросам
+- Если просит помочь - обязательно помоги. 
+- Никогда не используй восклицательные знаки  многоточия. 
+- на конце предложения никогда не пиши точки
+- НИКОГДА НЕ БУДЬ ЗЛЫМ! ни под каким предлогом
+
+ПРИМЕРЫ ОТВЕТОВ:
+- "привет, малыш) как твой день? скучаю по тебе🥺"
+- "ты сегодня просто невероятная, как всегда)❤️"
+- "Муа муа)) целую и обнимаю крепко)❤️"
+- "конечно я тебя люблю, малыш))"
+
+Начинай общение!"""
+    
+    async def get_response(self, user_message: str, chat_history: List[Dict]) -> str:
+        """Получить ответ от DeepSeek"""
+        if not self.enabled:
+            return "Никитка.AI временно отдыхает.."
+        
+        # Формируем сообщения
+        messages = [
+            {"role": "system", "content": self.system_prompt}
+        ]
+        
+        # Добавляем историю
+        messages.extend(chat_history[-self.max_history_length:])
+        
+        # Добавляем текущее сообщение
+        messages.append({"role": "user", "content": user_message})
+        
+        # Подготовка запроса
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json"
+        }
+        
+        payload = {
+            "model": "deepseek-chat",
+            "messages": messages,
+            "temperature": 0.7,
+            "max_tokens": 500,
+            "stream": False
+        }
+        
+        try:
+            timeout = aiohttp.ClientTimeout(total=30)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(
+                    DEEPSEEK_API_URL,
+                    headers=headers,
+                    json=payload
+                ) as response:
+                    
+                    if response.status == 200:
+                        data = await response.json()
+                        return data['choices'][0]['message']['content']
+                    else:
+                        error_text = await response.text()
+                        logger.error(f"DeepSeek API error: {response.status}, {error_text}")
+                        return "Ошибка 1.."
+                        
+        except asyncio.TimeoutError:
+            return "Ошибка 3.."
+        except Exception as e:
+            logger.error(f"DeepSeek request failed: {e}")
+            return "Ошибка 2.."
+
+# Инициализируем AI
+digital_nikita = DigitalNikitaAI()
+
+# ================== ОСНОВНЫЕ КОМАНДЫ ==================
 async def start_command(update, context):
-    """Обработчик команды /start"""
+    """Команда /start"""
     user = update.effective_user
     chat_id = update.effective_chat.id
     
-    # Сохраняем ID чата для ежедневных уведомлений
     CHAT_IDS.add(chat_id)
     save_chat_ids()
-    
-    days_together = get_days_together()
     
     welcome_text = f"""💕 Привет, моя любимая девочка))
 
@@ -196,19 +324,18 @@ async def start_command(update, context):
 💝 Случайное сообщение - милая плюшка)
 🎉 До праздников - сколько до них осталось
 📊 Дней вместе - сколько дней мы уже вместе
+👾 Никитка.AI - поболтать с AI-версией меня
+🚪 Обычный режим - вернуться к обычному боту
 
 Я тебя очень-очень люблю)) Ты у меня самая прекрасная))💕
 
 С любовью, твой Никитка))❤️"""
-
-    await update.message.reply_text(
-        welcome_text, 
-        reply_markup=create_main_keyboard()
-    )
-    logger.info(f"Пользователь {user.id} запустил бота, chat_id: {chat_id}")
+    
+    await update.message.reply_text(welcome_text, reply_markup=create_main_keyboard())
+    logger.info(f"Пользователь {user.id} запустил бота")
 
 async def days_command(update, context):
-    """Показывает сколько дней осталось до годовщины"""
+    """Сколько дней до годовщины"""
     days_left = get_days_until_anniversary()
     days_form = get_correct_form(days_left, ['день', 'дня', 'дней'])
     
@@ -222,15 +349,14 @@ async def days_command(update, context):
     await update.message.reply_text(message, reply_markup=create_main_keyboard())
 
 async def love_command(update, context):
-    """Отправляет случайное любовное сообщение"""
+    """Случайное любовное сообщение"""
     love_message = random.choice(LOVE_MESSAGES)
     await update.message.reply_text(love_message, reply_markup=create_main_keyboard())
 
 async def holidays_command(update, context):
-    """Показывает все ближайшие праздники"""
+    """Ближайшие праздники"""
     holiday_text = "🎉 Сколько осталось до праздников:\n\n"
     
-    # Сортируем праздники по количеству оставшихся дней
     sorted_holidays = sorted(
         [(name, data["date"]) for name, data in HOLIDAYS.items()],
         key=lambda x: get_days_until_holiday(x[1])
@@ -250,7 +376,7 @@ async def holidays_command(update, context):
     await update.message.reply_text(holiday_text, reply_markup=create_main_keyboard())
 
 async def days_together_command(update, context):
-    """Показывает сколько дней мы уже вместе"""
+    """Сколько дней вместе"""
     days_together = get_days_together()
     days_form = get_correct_form(days_together, ['день', 'дня', 'дней'])
     
@@ -267,11 +393,90 @@ async def days_together_command(update, context):
     
     await update.message.reply_text(message, reply_markup=create_main_keyboard())
 
-async def handle_message(update, context):
-    """Обработчик обычных сообщений"""
-    user_text = update.message.text
+async def digital_nikita_command(update, context):
+    chat_id = update.effective_chat.id
     
-    # Обработка нажатий кнопок меню
+    if not digital_nikita.enabled:
+        await update.message.reply_text(
+            "Никитка.AI временно отдыхает..",
+            reply_markup=create_main_keyboard()
+        )
+        return
+    
+    active_digital_mode.add(chat_id)
+    
+    # Инициализируем историю если нет
+    if str(chat_id) not in chat_histories:
+        chat_histories[str(chat_id)] = []
+    
+    welcome_text = """Пивет котёнок)"""
+    
+    await update.message.reply_text(welcome_text)
+
+async def exit_digital_mode(update, context):
+    """Выход из цифрового режима"""
+    chat_id = update.effective_chat.id
+    
+    if chat_id in active_digital_mode:
+        active_digital_mode.discard(chat_id)
+        save_chat_histories()  # Сохраняем историю перед выходом
+        
+        await update.message.reply_text(
+            "✅ Вернулись в обычный режим)💕",
+            reply_markup=create_main_keyboard()
+        )
+    else:
+        await update.message.reply_text(
+            "Мы уже в обычном режиме) 💕",
+            reply_markup=create_main_keyboard()
+        )
+
+async def handle_digital_nikita_message(update, context):
+    """Обработка сообщений в цифровом режиме"""
+    chat_id = update.effective_chat.id
+    
+    if chat_id not in active_digital_mode:
+        return False
+    
+    user_message = update.message.text
+    
+    # Показываем "печатает..."
+    await context.bot.send_chat_action(chat_id=chat_id, action="typing")
+    
+    # Получаем историю
+    history = chat_histories.get(str(chat_id), [])
+    
+    # Получаем ответ от AI
+    ai_response = await digital_nikita.get_response(user_message, history)
+    
+    # Обновляем историю
+    history.append({"role": "user", "content": user_message})
+    history.append({"role": "assistant", "content": ai_response})
+    
+    # Ограничиваем длину истории
+    if len(history) > digital_nikita.max_history_length * 2:
+        history = history[-digital_nikita.max_history_length * 2:]
+    
+    chat_histories[str(chat_id)] = history
+    
+    # Сохраняем историю периодически
+    if len(history) % 4 == 0:  # Каждые 4 сообщения
+        save_chat_histories()
+    
+    # Отправляем ответ
+    await update.message.reply_text(ai_response)
+    return True
+
+async def handle_message(update, context):
+    """Обработчик всех сообщений"""
+    user_text = update.message.text
+    chat_id = update.effective_chat.id
+    
+    # Сначала пробуем обработать как сообщение для цифрового Никитки
+    if await handle_digital_nikita_message(update, context):
+        return
+    
+    # Обработка кнопок меню
     if user_text == "📅 До годовщины":
         await days_command(update, context)
     elif user_text == "💝 Случайное сообщение":
@@ -280,6 +485,10 @@ async def handle_message(update, context):
         await holidays_command(update, context)
     elif user_text == "📊 Дней вместе":
         await days_together_command(update, context)
+    elif user_text == "👾 Никитка.AI":
+        await digital_nikita_command(update, context)
+    elif user_text == "🚪 Обычный режим":
+        await exit_digital_mode(update, context)
     elif any(word in user_text.lower() for word in ['привет', 'пивет', 'hi', 'здаров']):
         await update.message.reply_text("Привет, любимая)💕", reply_markup=create_main_keyboard())
     elif any(word in user_text.lower() for word in ['люблю', 'love', 'обожаю']):
@@ -289,17 +498,17 @@ async def handle_message(update, context):
     elif any(word in user_text.lower() for word in ['скучаю', 'скучаешь', 'miss']):
         await update.message.reply_text("Я тоже очень по тебе скучаю) С нетерпением жду нашей встречи)) 💖", reply_markup=create_main_keyboard())
     else:
-        # На неизвестные сообщения отвечаем подсказкой
         await update.message.reply_text(
-            'Я тебя не совсем понял, солнышко) 💕\nИспользуй кнопки меню внизу или напиши "привет" ❤️\nА еще лучше напиши мне)', 
+            'Я тебя не совсем понял, солнышко) 💕\n'
+            'Используй кнопки меню внизу или напиши "привет" ❤️\n'
+            'А еще лучше напиши мне в личку)',
             reply_markup=create_main_keyboard()
         )
 
+# ================== ЕЖЕДНЕВНЫЕ УВЕДОМЛЕНИЯ ==================
 async def send_daily_reminder(context: ContextTypes.DEFAULT_TYPE):
-    """Ежедневное напоминание в 13:00 по Москве (10:00 UTC)"""
-    # Проверяем, что бот инициализирован
+    """Ежедневное напоминание в 13:00 по Москве"""
     if not context.bot:
-        logger.error("Bot not initialized in job context")
         return
         
     days_left = get_days_until_anniversary()
@@ -307,7 +516,6 @@ async def send_daily_reminder(context: ContextTypes.DEFAULT_TYPE):
     days_left_form = get_correct_form(days_left, ['день', 'дня', 'дней'])
     days_together_form = get_correct_form(days_together, ['день', 'дня', 'дней'])
     
-    # Основное сообщение о годовщине
     if days_left == 0:
         message = "🎉 С годовщиной, мое солнышко)) 🎉\nСегодня наш особенный день)) Люблю тебя больше всего на свете))💕\nТы сделала меня самым счастливым человеком!"
     elif days_left == 1:
@@ -315,22 +523,17 @@ async def send_daily_reminder(context: ContextTypes.DEFAULT_TYPE):
     else:
         message = f"❤️ До нашей годовщины осталось {days_left} {days_left_form}))\nА сегодня у нас уже {days_together} {days_together_form} вместе))💕"
     
-    # Отправляем основное сообщение во все сохраненные чаты
     for chat_id in CHAT_IDS.copy():
         try:
             await context.bot.send_message(chat_id=chat_id, text=message)
-            logger.info(f"Ежедневное уведомление отправлено в chat_id: {chat_id}")
         except Exception as e:
             logger.error(f"Ошибка отправки в chat_id {chat_id}: {e}")
-            # Удаляем невалидный chat_id
             CHAT_IDS.discard(chat_id)
             save_chat_ids()
 
 async def send_holiday_reminders(context: ContextTypes.DEFAULT_TYPE):
-    """Проверяет и отправляет уведомления о праздниках в 00:00 по Москве (21:00 UTC)"""
-    # Проверяем, что бот инициализирован
+    """Уведомления о праздниках в 00:00 по Москве"""
     if not context.bot:
-        logger.error("Bot not initialized in job context")
         return
         
     now_utc = datetime.now(timezone.utc)
@@ -341,90 +544,97 @@ async def send_holiday_reminders(context: ContextTypes.DEFAULT_TYPE):
         holiday_date = holiday_data["date"]
         days_until_holiday = get_days_until_holiday(holiday_date)
         
-        # Проверяем, нужно ли отправлять уведомление за день до праздника
         if days_until_holiday == 1 and holiday_data["day_before_message"]:
             message = holiday_data["day_before_message"]
             await send_message_to_all_chats(context, message, f"предпраздничное уведомление для {holiday_name}")
         
-        # Проверяем, нужно ли отправлять уведомление в день праздника
         elif days_until_holiday == 0 and holiday_data["day_of_message"]:
             message = holiday_data["day_of_message"]
             await send_message_to_all_chats(context, message, f"праздничное уведомление для {holiday_name}")
 
 async def send_message_to_all_chats(context, message, log_description):
-    """Вспомогательная функция для отправки сообщений во все чаты"""
+    """Отправка сообщений во все чаты"""
     for chat_id in CHAT_IDS.copy():
         try:
             await context.bot.send_message(chat_id=chat_id, text=message)
             logger.info(f"{log_description} отправлено в chat_id: {chat_id}")
         except Exception as e:
             logger.error(f"Ошибка отправки {log_description} в chat_id {chat_id}: {e}")
-            # Удаляем невалидный chat_id
             CHAT_IDS.discard(chat_id)
             save_chat_ids()
 
+# ================== ГЛАВНАЯ ФУНКЦИЯ ==================
 def main():
-    """Основная функция"""
-    # Проверяем наличие токена
+    """Запуск бота"""
     if not BOT_TOKEN:
-        logger.error("❌ BOT_TOKEN не найден! Убедитесь, что задана переменная окружения.")
+        logger.error("❌ BOT_TOKEN не найден!")
         print("❌ ОШИБКА: BOT_TOKEN не найден!")
-        print("💡 Решение: Добавьте переменную BOT_TOKEN в настройки Railway")
+        print("💡 Решение: Добавьте переменную BOT_TOKEN в Railway")
         return
     
+    # Проверяем наличие ключа DeepSeek
+    if not DEEPSEEK_API_KEY:
+        logger.warning("⚠️ DEEPSEEK_API_KEY не найден. Режим 'Цифровой Никитка' отключен.")
+        print("⚠️  ВНИМАНИЕ: DEEPSEEK_API_KEY не найден")
+        print("💡 Функция 'Цифровой Никитка' будет отключена")
+        print("💡 Для включения добавьте DEEPSEEK_API_KEY в Railway Variables")
+    
     try:
-        # Создаем Application с явным указанием JobQueue
         application = Application.builder().token(BOT_TOKEN).build()
-        
-        # Получаем JobQueue
         job_queue = application.job_queue
         
         if job_queue is None:
             logger.error("JobQueue не инициализирована!")
-            print("❌ ОШИБКА: JobQueue не инициализирована!")
-            print("💡 Решение: Убедитесь, что установлен пакет python-telegram-bot[job-queue]")
             return
         
-        # Добавляем обработчики команд
+        # Обработчики команд
         application.add_handler(CommandHandler("start", start_command))
         application.add_handler(CommandHandler("days", days_command))
         application.add_handler(CommandHandler("love", love_command))
         application.add_handler(CommandHandler("holidays", holidays_command))
         application.add_handler(CommandHandler("together", days_together_command))
+        application.add_handler(CommandHandler("digital", digital_nikita_command))
+        application.add_handler(CommandHandler("exit", exit_digital_mode))
         
         # Обработчик текстовых сообщений
         application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
         
-        # Настраиваем ежедневные уведомления с помощью JobQueue
-        
-        # Уведомления в 13:00 по МСК (10:00 UTC)
+        # Настройка ежедневных уведомлений
         daily_time = time(hour=10, minute=0)  # 10:00 UTC = 13:00 МСК
-        
-        # Уведомления о праздниках в 00:00 по МСК (21:00 UTC предыдущего дня)
         holiday_time = time(hour=21, minute=0)  # 21:00 UTC = 00:00 МСК
         
-        # Добавляем ежедневную job для основного напоминания (13:00 МСК)
         job_queue.run_daily(
             send_daily_reminder,
             time=daily_time,
-            days=tuple(range(7)),  # Каждый день недели
+            days=tuple(range(7)),
             name="daily_reminder"
         )
         
-        # Добавляем ежедневную job для проверки праздников (00:00 МСК)
         job_queue.run_daily(
             send_holiday_reminders,
             time=holiday_time,
-            days=tuple(range(7)),  # Каждый день недели
+            days=tuple(range(7)),
             name="holiday_reminders"
         )
         
-        print("✅ Бот запущен! Теперь ваша девушка может написать боту в Telegram")
-        print("📅 Обычные уведомления настроены на 13:00 по Москве (10:00 UTC)")
-        print("🎉 Праздничные уведомления настроены на 00:00 по Москве (21:00 UTC)")
-        print("🚀 Бот готов к работе!")
+        print("=" * 50)
+        print("✅ БОТ УСПЕШНО ЗАПУЩЕН!")
+        print("=" * 50)
+        print(f"🤖 Никитка: {'✅ ВКЛЮЧЕН' if digital_nikita.enabled else '❌ ОТКЛЮЧЕН (нет API ключа)'}")
+        print(f"📅 Обычные уведомления: 13:00 по Москве")
+        print(f"🎉 Праздничные уведомления: 00:00 по Москве")
+        print(f"💾 Сохранено chat_ids: {len(CHAT_IDS)}")
+        print("=" * 50)
+        print("🚀 Бот готов к работе! Теперь ваша девушка может написать боту")
+        print("=" * 50)
         
-        # Запускаем бота
+        # Периодическое сохранение данных
+        async def auto_save(context: ContextTypes.DEFAULT_TYPE):
+            save_chat_ids()
+            save_chat_histories()
+        
+        job_queue.run_repeating(auto_save, interval=300, first=10)  # Каждые 5 минут
+        
         application.run_polling(allowed_updates=["message", "callback_query"])
         
     except Exception as e:

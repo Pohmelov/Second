@@ -66,7 +66,7 @@ def save_chat_histories():
 # Глобальные переменные
 CHAT_IDS = load_chat_ids()
 chat_histories = load_chat_histories()
-active_digital_mode = set()  # В каких чатах активен цифровой режим
+active_digital_mode = set()  # В каких чатах активен режим Никитка.AI
 
 # ================== СООБЩЕНИЯ ==================
 LOVE_MESSAGES = [
@@ -163,7 +163,7 @@ def create_main_keyboard():
     keyboard = [
         ["📅 До годовщины", "💝 Случайное сообщение"],
         ["🎉 До праздников", "📊 Дней вместе"],
-        ["🤖 Цифровой Никитка", "🚪 Обычный режим"]
+        ["👾 Никитка.AI"]
     ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
 
@@ -199,8 +199,8 @@ def get_days_until_holiday(holiday_date):
     
     return (next_holiday.date() - current_date).days
 
-# ================== DEEPSEEK ИНТЕГРАЦИЯ ==================
-class DigitalNikitaAI:
+# ================== NIKITKA.AI ИНТЕГРАЦИЯ ==================
+class NikitkaAI:
     """Класс для работы с DeepSeek API"""
     
     def __init__(self):
@@ -305,7 +305,7 @@ class DigitalNikitaAI:
             return "Ошибка 2.."
 
 # Инициализируем AI
-digital_nikita = DigitalNikitaAI()
+nikitka_ai = NikitkaAI()
 
 # ================== ОСНОВНЫЕ КОМАНДЫ ==================
 async def start_command(update, context):
@@ -325,7 +325,6 @@ async def start_command(update, context):
 🎉 До праздников - сколько до них осталось
 📊 Дней вместе - сколько дней мы уже вместе
 👾 Никитка.AI - поболтать с AI-версией меня
-🚪 Обычный режим - вернуться к обычному боту
 
 Я тебя очень-очень люблю)) Ты у меня самая прекрасная))💕
 
@@ -393,13 +392,22 @@ async def days_together_command(update, context):
     
     await update.message.reply_text(message, reply_markup=create_main_keyboard())
 
-async def digital_nikita_command(update, context):
+async def nikitka_ai_command(update, context):
+    """Вход в режим Никитка.AI"""
     chat_id = update.effective_chat.id
     
-    if not digital_nikita.enabled:
+    if not nikitka_ai.enabled:
         await update.message.reply_text(
             "Никитка.AI временно отдыхает..",
             reply_markup=create_main_keyboard()
+        )
+        return
+    
+    # Проверяем, не активен ли уже режим
+    if chat_id in active_digital_mode:
+        await update.message.reply_text(
+            "Я уже тут) Готов общаться, малыш)💕",
+            reply_markup=ReplyKeyboardMarkup([["📅 До годовщины", "💝 Случайное сообщение"], ["🎉 До праздников", "📊 Дней вместе"], ["👾 Никитка.AI"]], resize_keyboard=True)
         )
         return
     
@@ -409,36 +417,31 @@ async def digital_nikita_command(update, context):
     if str(chat_id) not in chat_histories:
         chat_histories[str(chat_id)] = []
     
-    welcome_text = """Пивет котёнок)"""
+    welcome_text = """привет, котёнок) как твой день? 🥺"""
     
-    await update.message.reply_text(welcome_text)
+    await update.message.reply_text(
+        welcome_text,
+        reply_markup=ReplyKeyboardMarkup([["📅 До годовщины", "💝 Случайное сообщение"], ["🎉 До праздников", "📊 Дней вместе"], ["👾 Никитка.AI"]], resize_keyboard=True)
+    )
 
-async def exit_digital_mode(update, context):
-    """Выход из цифрового режима"""
-    chat_id = update.effective_chat.id
-    
-    if chat_id in active_digital_mode:
-        active_digital_mode.discard(chat_id)
-        save_chat_histories()  # Сохраняем историю перед выходом
-        
-        await update.message.reply_text(
-            "✅ Вернулись в обычный режим)💕",
-            reply_markup=create_main_keyboard()
-        )
-    else:
-        await update.message.reply_text(
-            "Мы уже в обычном режиме) 💕",
-            reply_markup=create_main_keyboard()
-        )
-
-async def handle_digital_nikita_message(update, context):
-    """Обработка сообщений в цифровом режиме"""
+async def handle_nikitka_ai_message(update, context):
+    """Обработка сообщений в режиме Никитка.AI"""
     chat_id = update.effective_chat.id
     
     if chat_id not in active_digital_mode:
         return False
     
     user_message = update.message.text
+    
+    # Проверяем, не хочет ли пользователь выйти из режима
+    if any(word in user_message.lower() for word in ['выход', 'выйти', 'стоп', 'хватит', 'вернуться', 'назад', 'обычный']):
+        active_digital_mode.discard(chat_id)
+        save_chat_histories()
+        await update.message.reply_text(
+            "✅ Вернулись в обычный режим) Люблю тебя, малыш))💕",
+            reply_markup=create_main_keyboard()
+        )
+        return True
     
     # Показываем "печатает..."
     await context.bot.send_chat_action(chat_id=chat_id, action="typing")
@@ -447,15 +450,15 @@ async def handle_digital_nikita_message(update, context):
     history = chat_histories.get(str(chat_id), [])
     
     # Получаем ответ от AI
-    ai_response = await digital_nikita.get_response(user_message, history)
+    ai_response = await nikitka_ai.get_response(user_message, history)
     
     # Обновляем историю
     history.append({"role": "user", "content": user_message})
     history.append({"role": "assistant", "content": ai_response})
     
     # Ограничиваем длину истории
-    if len(history) > digital_nikita.max_history_length * 2:
-        history = history[-digital_nikita.max_history_length * 2:]
+    if len(history) > nikitka_ai.max_history_length * 2:
+        history = history[-nikitka_ai.max_history_length * 2:]
     
     chat_histories[str(chat_id)] = history
     
@@ -472,8 +475,8 @@ async def handle_message(update, context):
     user_text = update.message.text
     chat_id = update.effective_chat.id
     
-    # Сначала пробуем обработать как сообщение для цифрового Никитки
-    if await handle_digital_nikita_message(update, context):
+    # Сначала пробуем обработать как сообщение для Никитка.AI
+    if await handle_nikitka_ai_message(update, context):
         return
     
     # Обработка кнопок меню
@@ -486,9 +489,7 @@ async def handle_message(update, context):
     elif user_text == "📊 Дней вместе":
         await days_together_command(update, context)
     elif user_text == "👾 Никитка.AI":
-        await digital_nikita_command(update, context)
-    elif user_text == "🚪 Обычный режим":
-        await exit_digital_mode(update, context)
+        await nikitka_ai_command(update, context)
     elif any(word in user_text.lower() for word in ['привет', 'пивет', 'hi', 'здаров']):
         await update.message.reply_text("Привет, любимая)💕", reply_markup=create_main_keyboard())
     elif any(word in user_text.lower() for word in ['люблю', 'love', 'обожаю']):
@@ -574,9 +575,9 @@ def main():
     
     # Проверяем наличие ключа DeepSeek
     if not DEEPSEEK_API_KEY:
-        logger.warning("⚠️ DEEPSEEK_API_KEY не найден. Режим 'Цифровой Никитка' отключен.")
+        logger.warning("⚠️ DEEPSEEK_API_KEY не найден. Режим 'Никитка.AI' отключен.")
         print("⚠️  ВНИМАНИЕ: DEEPSEEK_API_KEY не найден")
-        print("💡 Функция 'Цифровой Никитка' будет отключена")
+        print("💡 Функция 'Никитка.AI' будет отключена")
         print("💡 Для включения добавьте DEEPSEEK_API_KEY в Railway Variables")
     
     try:
@@ -593,8 +594,7 @@ def main():
         application.add_handler(CommandHandler("love", love_command))
         application.add_handler(CommandHandler("holidays", holidays_command))
         application.add_handler(CommandHandler("together", days_together_command))
-        application.add_handler(CommandHandler("digital", digital_nikita_command))
-        application.add_handler(CommandHandler("exit", exit_digital_mode))
+        application.add_handler(CommandHandler("nikitka", nikitka_ai_command))
         
         # Обработчик текстовых сообщений
         application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
@@ -620,7 +620,7 @@ def main():
         print("=" * 50)
         print("✅ БОТ УСПЕШНО ЗАПУЩЕН!")
         print("=" * 50)
-        print(f"🤖 Никитка: {'✅ ВКЛЮЧЕН' if digital_nikita.enabled else '❌ ОТКЛЮЧЕН (нет API ключа)'}")
+        print(f"👾 Никитка.AI: {'✅ ВКЛЮЧЕН' if nikitka_ai.enabled else '❌ ОТКЛЮЧЕН (нет API ключа)'}")
         print(f"📅 Обычные уведомления: 13:00 по Москве")
         print(f"🎉 Праздничные уведомления: 00:00 по Москве")
         print(f"💾 Сохранено chat_ids: {len(CHAT_IDS)}")
@@ -645,4 +645,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

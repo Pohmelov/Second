@@ -224,7 +224,7 @@ def get_weather_by_coords(lat, lon):
             95: ("⛈ Гроза", "⛈"),
         }
         
-        weather_desc, weather_emoji = weather_conditions.get(weather_code, ("🌡 Особая погода", "🌡"))
+        weather_desc, weather_emoji = weather_conditions.get(weather_code, ("🌡 Снег", "🌡"))
         
         return {
             "city": city,
@@ -411,7 +411,7 @@ async def handle_location(update, context):
                   f"🌡 Температура: {weather_data['temp']}°C\n"
                   f"💨 Ветер: {weather_data['wind']} км/ч\n"
                   f"📋 Описание: {weather_data['desc']}\n\n"
-                  f"☀️ Хорошего дня, любимая!")
+                  f"☀️ Хорошего дня, любимая))")
         
         await update.message.reply_text(message, reply_markup=create_main_keyboard())
     
@@ -600,6 +600,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 

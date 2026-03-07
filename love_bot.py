@@ -171,7 +171,7 @@ def get_weather(city="Moscow"):
             95: ("⛈ Гроза", "⛈"),
         }
         
-        weather_desc, weather_emoji = weather_conditions.get(weather_code, ("🌡 Особая погода", "🌡"))
+        weather_desc, weather_emoji = weather_conditions.get(weather_code, ("🌡 Снег", "🌡"))
         
         return {
             "city": city_name,
@@ -195,7 +195,7 @@ def get_weather_by_coords(lat, lon):
         weather_data = weather_response.json()
         
         if "current_weather" not in weather_data:
-            return None, "Не удалось получить погоду 🙁"
+            return None, "Не удалось получить погоду."
         
         # Получаем название города
         geo_url = f"https://geocoding-api.open-meteo.com/v1/reverse?latitude={lat}&longitude={lon}&language=ru"
@@ -441,7 +441,7 @@ async def handle_message(update, context):
                       f"🌡 Температура: {weather_data['temp']}°C\n"
                       f"💨 Ветер: {weather_data['wind']} км/ч\n"
                       f"📋 Описание: {weather_data['desc']}\n\n"
-                      f"☀️ Хорошего дня, любимая!")
+                      f"☀️ Хорошего дня, любимая))")
             
             await update.message.reply_text(message, reply_markup=create_main_keyboard())
             context.user_data["waiting_for_city"] = False
@@ -600,6 +600,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 

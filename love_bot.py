@@ -2,9 +2,9 @@ import os
 import logging
 import random
 import json
-import requests
+import requests  # Добавил для погоды
 from datetime import datetime, timedelta, timezone, time
-from telegram import ReplyKeyboardMarkup, KeyboardButton
+from telegram import ReplyKeyboardMarkup, KeyboardButton  # Обновил импорт
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from telegram.ext import JobQueue
 
@@ -65,32 +65,6 @@ LOVE_MESSAGES = [
     "Ты слаще любого Nuts))❤️"
 ]
 
-# Причины любви (новая функция)
-LOVE_REASONS = [
-    "за твою улыбку, от которой у меня бабочки в животе)) 💕",
-    "за то, как ты смешно морщишь носик, когда смеешься)) ❤️",
-    "за твою доброту и заботу)) 🌸",
-    "за то, что ты всегда меня поддерживаешь)) 🌟",
-    "за твой заразительный смех)) 🎵",
-    "за то, как вкусно пахнут твои волосы)) 💫",
-    "за твои нежные объятия)) 🫂",
-    "за то, что ты веришь в меня)) 💪",
-    "за твои смешные фотки с котиками)) 🐱",
-    "за то, что ты просто есть в моей жизни)) ✨"
-]
-
-# Смешные фразы (новая функция)
-FUNNY_PHRASES = [
-    "🚂 Ту-тууууу... Это паровозик любви прибыл на станцию 'Твое сердечко'!",
-    "🐱 Мяу? То есть, я тебя люблю))",
-    "🎪 Фокус-покус... Ты стала еще красивее! (как такое возможно?)",
-    "🐝 Ж-ж-ж-ж... Это пчелка любви прилетела сказать, что ты медовенькая)",
-    "🦊 Я тут лисичкой подкрался, чтобы сказать 'люблю'!",
-    "🐧 Пингвин передает привет из Антарктиды и говорит, что ты теплая)",
-    "🦒 Жираф бы точно оценил твою шею... шучу, ты прекрасна целиком!",
-    "🐼 Панда одобряет твой выбор бамбука... то есть меня)",
-]
-
 # Праздники
 HOLIDAYS = {
     "🎄 Новый Год": {
@@ -110,8 +84,8 @@ HOLIDAYS = {
     },    
     "🛡️ 23 февраля": {
         "date": datetime(2026, 2, 23),
-        "day_before_message": "Бегом в магазин за камуфляжными носочками)",  # Без уведомления
-        "day_of_message": "УиииИиИии, поздравь всех твоих родных и настоящих защитников Отечества)"      # Без уведомления
+        "day_before_message": "Бегом в магазин за камуфляжными носочками)",
+        "day_of_message": "УиииИиИии, поздравь всех твоих родных и настоящих защитников Отечества)"
     },
     "🌺 8 Марта": {
         "date": datetime(2026, 3, 8),
@@ -130,8 +104,8 @@ HOLIDAYS = {
     },
     "🎉 🎂 Мой День Рождения": {
         "date": datetime(2026, 5, 12),
-        "day_before_message": "У кого-то днюшка скоро? Не знаю, я не в курсе",  # Без уведомления
-        "day_of_message": "УИУИУИУУИУИУ"      # Без уведомления
+        "day_before_message": "У кого-то днюшка скоро? Не знаю, я не в курсе",
+        "day_of_message": "УИУИУИУУИУИУ"
     },
     "☀️ Первый день лета": {
         "date": datetime(2026, 6, 1),
@@ -156,10 +130,9 @@ logger = logging.getLogger(__name__)
 def get_weather(city="Moscow"):
     """
     Получает погоду для указанного города через Open-Meteo API
-    Возвращает словарь с данными или None при ошибке
     """
     try:
-        # Сначала получаем координаты города
+        # Получаем координаты города
         geocoding_url = f"https://geocoding-api.open-meteo.com/v1/search?name={city}&count=1&language=ru"
         geo_response = requests.get(geocoding_url, timeout=10)
         geo_data = geo_response.json()
@@ -171,7 +144,7 @@ def get_weather(city="Moscow"):
         lon = geo_data["results"][0]["longitude"]
         city_name = geo_data["results"][0]["name"]
         
-        # Получаем погоду по координатам
+        # Получаем погоду
         weather_url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current_weather=true&timezone=auto"
         weather_response = requests.get(weather_url, timeout=10)
         weather_data = weather_response.json()
@@ -184,36 +157,18 @@ def get_weather(city="Moscow"):
         wind = current["windspeed"]
         weather_code = current["weathercode"]
         
-        # Коды погоды WMO и их описание
+        # Коды погоды
         weather_conditions = {
             0: ("☀️ Ясно", "☀️"),
-            1: ("🌤 Главным образом ясно", "🌤"),
-            2: ("⛅ Переменная облачность", "⛅"),
+            1: ("🌤 Ясно", "🌤"),
+            2: ("⛅ Облачно", "⛅"),
             3: ("☁️ Пасмурно", "☁️"),
             45: ("🌫 Туман", "🌫"),
-            48: ("🌫 Туман с изморозью", "🌫"),
-            51: ("🌧 Легкая морось", "🌧"),
-            53: ("🌧 Морось", "🌧"),
-            55: ("🌧 Сильная морось", "🌧"),
-            56: ("🌧 Ледяная морось", "🌧"),
-            57: ("🌧 Сильная ледяная морось", "🌧"),
-            61: ("🌧 Небольшой дождь", "🌧"),
-            63: ("🌧 Дождь", "🌧"),
-            65: ("🌧 Сильный дождь", "🌧"),
-            66: ("🌧 Ледяной дождь", "🌧"),
-            67: ("🌧 Сильный ледяной дождь", "🌧"),
-            71: ("🌨 Небольшой снег", "🌨"),
-            73: ("🌨 Снег", "🌨"),
-            75: ("🌨 Сильный снег", "🌨"),
-            77: ("🌨 Снежная крупа", "🌨"),
+            48: ("🌫 Туман", "🌫"),
+            51: ("🌧 Морось", "🌧"),
+            61: ("🌧 Дождь", "🌧"),
             80: ("🌧 Ливень", "🌧"),
-            81: ("🌧 Сильный ливень", "🌧"),
-            82: ("🌧 Шквалистый ливень", "🌧"),
-            85: ("🌨 Снегопад", "🌨"),
-            86: ("🌨 Сильный снегопад", "🌨"),
             95: ("⛈ Гроза", "⛈"),
-            96: ("⛈ Гроза с градом", "⛈"),
-            99: ("⛈ Сильная гроза с градом", "⛈"),
         }
         
         weather_desc, weather_emoji = weather_conditions.get(weather_code, ("🌡 Особая погода", "🌡"))
@@ -226,10 +181,6 @@ def get_weather(city="Moscow"):
             "emoji": weather_emoji
         }, None
         
-    except requests.exceptions.Timeout:
-        return None, "Время ожидания истекло. Попробуй позже 🙁"
-    except requests.exceptions.RequestException as e:
-        return None, f"Ошибка соединения: {str(e)}"
     except Exception as e:
         return None, f"Ошибка: {str(e)}"
 
@@ -238,7 +189,7 @@ def get_weather_by_coords(lat, lon):
     Получает погоду по координатам
     """
     try:
-        # Получаем погоду по координатам
+        # Получаем погоду
         weather_url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current_weather=true&timezone=auto"
         weather_response = requests.get(weather_url, timeout=10)
         weather_data = weather_response.json()
@@ -246,7 +197,7 @@ def get_weather_by_coords(lat, lon):
         if "current_weather" not in weather_data:
             return None, "Не удалось получить погоду 🙁"
         
-        # Получаем название города (обратное геокодирование)
+        # Получаем название города
         geo_url = f"https://geocoding-api.open-meteo.com/v1/reverse?latitude={lat}&longitude={lon}&language=ru"
         geo_response = requests.get(geo_url, timeout=10)
         geo_data = geo_response.json()
@@ -262,12 +213,12 @@ def get_weather_by_coords(lat, lon):
         
         weather_conditions = {
             0: ("☀️ Ясно", "☀️"),
-            1: ("🌤 Главным образом ясно", "🌤"),
-            2: ("⛅ Переменная облачность", "⛅"),
+            1: ("🌤 Ясно", "🌤"),
+            2: ("⛅ Облачно", "⛅"),
             3: ("☁️ Пасмурно", "☁️"),
             45: ("🌫 Туман", "🌫"),
-            48: ("🌫 Туман с изморозью", "🌫"),
-            51: ("🌧 Легкая морось", "🌧"),
+            48: ("🌫 Туман", "🌫"),
+            51: ("🌧 Морось", "🌧"),
             61: ("🌧 Дождь", "🌧"),
             80: ("🌧 Ливень", "🌧"),
             95: ("⛈ Гроза", "⛈"),
@@ -300,8 +251,7 @@ def create_main_keyboard():
     keyboard = [
         ["📅 До годовщины", "💝 Случайное сообщение"],
         ["🎉 До праздников", "📊 Дней вместе"],
-        ["🌤 Погода", "💌 Почему люблю"],
-        ["🎪 Смешинка"]  # Новая кнопка
+        ["🌤 Погода"]  # Добавил кнопку погоды
     ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
 
@@ -366,8 +316,6 @@ async def start_command(update, context):
 🎉 До праздников - сколько до них осталось
 📊 Дней вместе - сколько дней мы уже вместе
 🌤 Погода - узнать погоду в любом городе
-💌 Почему люблю - случайная причина
-🎪 Смешинка - поднять настроение
 
 Я тебя очень-очень люблю)) Ты у меня самая прекрасная))💕
 
@@ -397,16 +345,6 @@ async def love_command(update, context):
     """Отправляет случайное любовное сообщение"""
     love_message = random.choice(LOVE_MESSAGES)
     await update.message.reply_text(love_message, reply_markup=create_main_keyboard())
-
-async def love_reason_command(update, context):
-    """Отправляет случайную причину любви"""
-    reason = random.choice(LOVE_REASONS)
-    await update.message.reply_text(f"Я люблю тебя {reason}", reply_markup=create_main_keyboard())
-
-async def funny_command(update, context):
-    """Отправляет смешную фразу"""
-    funny = random.choice(FUNNY_PHRASES)
-    await update.message.reply_text(funny, reply_markup=create_main_keyboard())
 
 async def holidays_command(update, context):
     """Показывает все ближайшие праздники"""
@@ -518,12 +456,8 @@ async def handle_message(update, context):
         await holidays_command(update, context)
     elif user_text == "📊 Дней вместе":
         await days_together_command(update, context)
-    elif user_text == "🌤 Погода":
+    elif user_text == "🌤 Погода":  # Новая кнопка
         await weather_command(update, context)
-    elif user_text == "💌 Почему люблю":
-        await love_reason_command(update, context)
-    elif user_text == "🎪 Смешинка":
-        await funny_command(update, context)
     elif user_text == "◀️ Назад в меню":
         await update.message.reply_text("Возвращаемся в меню 💕", reply_markup=create_main_keyboard())
     elif any(word in user_text.lower() for word in ['привет', 'пивет', 'hi', 'здаров']):
@@ -627,13 +561,11 @@ def main():
         application.add_handler(CommandHandler("love", love_command))
         application.add_handler(CommandHandler("holidays", holidays_command))
         application.add_handler(CommandHandler("together", days_together_command))
-        application.add_handler(CommandHandler("weather", weather_command))
-        application.add_handler(CommandHandler("reason", love_reason_command))
-        application.add_handler(CommandHandler("funny", funny_command))
+        application.add_handler(CommandHandler("weather", weather_command))  # Новая команда
         
         # Обработчики сообщений
         application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
-        application.add_handler(MessageHandler(filters.LOCATION, handle_location))
+        application.add_handler(MessageHandler(filters.LOCATION, handle_location))  # Для геолокации
         
         # Настраиваем ежедневные уведомления
         daily_time = time(hour=10, minute=0)  # 10:00 UTC = 13:00 МСК
@@ -653,11 +585,9 @@ def main():
             name="holiday_reminders"
         )
         
-        print("✅ Бот запущен с новыми функциями!")
+        print("✅ Бот запущен!")
         print("📅 Уведомления: 13:00 и 00:00 по Москве")
         print("🌤 Добавлена погода (Open-Meteo, без ключа)")
-        print("💌 Добавлены причины любви")
-        print("🎪 Добавлены смешинки")
         print("🚀 Бот готов к работе!")
         
         application.run_polling(allowed_updates=["message", "callback_query"])
@@ -670,6 +600,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 

@@ -16,8 +16,8 @@ START_DATE = datetime(2024, 10, 26)
 TIMEZONE_OFFSET = 3
 
 # Армия
-ARMY_START_DATE = datetime(2026, 11, 30)  # дата начала службы
-ARMY_SERVICE_DAYS = 365                    # срок службы
+ARMY_START_DATE_DEFAULT = datetime(2026, 11, 30)  # дата начала службы по умолчанию
+ARMY_SERVICE_DAYS = 365                            # срок службы
 ARMY_FILE = "army.json"
 
 ARMY_DEMOB_MESSAGES = {
@@ -49,13 +49,15 @@ CHAT_IDS = load_chat_ids()
 
 # === АРМИЯ: хранение ===
 def load_army_data():
-    default = {"oath_date": None}
+    default = {"oath_date": None, "start_date": None}
     try:
         if os.path.exists(ARMY_FILE):
             with open(ARMY_FILE, 'r') as f:
                 data = json.load(f)
                 if "oath_date" not in data:
                     data["oath_date"] = None
+                if "start_date" not in data:
+                    data["start_date"] = None
                 return data
         return default
     except Exception as e:
@@ -75,14 +77,25 @@ def parse_date(text):
     except Exception:
         return None
 
+def get_army_start_date():
+    """Возвращает дату начала службы: из файла или по умолчанию"""
+    army_data = load_army_data()
+    if army_data.get("start_date"):
+        try:
+            return datetime.strptime(army_data["start_date"], "%d.%m.%Y")
+        except Exception:
+            return ARMY_START_DATE_DEFAULT
+    return ARMY_START_DATE_DEFAULT
+
 def get_army_stats():
     now_utc = datetime.now(timezone.utc)
     now_moscow = now_utc + timedelta(hours=TIMEZONE_OFFSET)
     current_date = now_moscow.date()
 
-    demob_date = ARMY_START_DATE.date() + timedelta(days=ARMY_SERVICE_DAYS)
+    start_date = get_army_start_date()
+    demob_date = start_date.date() + timedelta(days=ARMY_SERVICE_DAYS)
     days_left = (demob_date - current_date).days
-    days_served = (current_date - ARMY_START_DATE.date()).days
+    days_served = (current_date - start_date.date()).days
 
     if days_served < 0:
         days_served = 0
@@ -90,6 +103,7 @@ def get_army_stats():
         days_left = 0
 
     return {
+        "start_date": start_date.date(),
         "demob_date": demob_date,
         "days_left": days_left,
         "days_served": days_served,
@@ -320,6 +334,7 @@ def create_army_keyboard():
     keyboard = [
         ["Статистика"],
         ["Ввести присягу", "Удалить присягу"],
+        ["Ввести дату службы", "Удалить дату службы"],
         ["◀️ Назад в меню"]
     ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
@@ -472,7 +487,8 @@ async def army_command(update, context):
     """Открывает меню армии"""
     await update.message.reply_text(
         "🪖 Армия, моя родная девочка))\n\n"
-        "Тут можно посмотреть статистику, ввести дату присяги или удалить её)",
+        "Тут можно посмотреть статистику, ввести дату присяги или удалить её, "
+        "а также указать дату начала службы)",
         reply_markup=create_army_keyboard()
     )
 
@@ -485,7 +501,7 @@ async def army_stats(update, context):
     days_served_form = get_correct_form(stats["days_served"], ['день', 'дня', 'дней'])
 
     text = "🪖 Статистика по армии:\n\n"
-    text += f"📆 Дата призыва: {ARMY_START_DATE.strftime('%d.%m.%Y')}\n"
+    text += f"📆 Дата начала службы: {stats['start_date'].strftime('%d.%m.%Y')}\n"
     text += f"🎯 До дембеля: {stats['days_left']} {days_left_form} ({stats['demob_date'].strftime('%d.%m.%Y')})\n"
     text += f"💪 Уже служу: {stats['days_served']} {days_served_form}\n"
 
@@ -521,6 +537,32 @@ async def army_delete_oath(update, context):
     else:
         await update.message.reply_text("Присяга пока не указана, солнышко))", reply_markup=create_army_keyboard())
 
+async def army_set_start_date(update, context):
+    """Запрашивает дату начала службы"""
+    await update.message.reply_text(
+        "📆 Напиши дату начала службы в формате ДД.ММ.ГГГГ, солнышко))",
+        reply_markup=create_army_keyboard()
+    )
+    context.user_data["waiting_for_start_date"] = True
+
+async def army_delete_start_date(update, context):
+    """Удаляет дату начала службы (возвращается к значению по умолчанию)"""
+    army_data = load_army_data()
+    if army_data.get("start_date"):
+        army_data["start_date"] = None
+        save_army_data(army_data)
+        await update.message.reply_text(
+            f"🗑 Дату службы удалил, милая))\nТеперь используется дата по умолчанию: "
+            f"{ARMY_START_DATE_DEFAULT.strftime('%d.%m.%Y')}",
+            reply_markup=create_army_keyboard()
+        )
+    else:
+        await update.message.reply_text(
+            "Дата службы пока не указана, используется дата по умолчанию: "
+            f"{ARMY_START_DATE_DEFAULT.strftime('%d.%m.%Y')}",
+            reply_markup=create_army_keyboard()
+        )
+
 async def handle_oath_input(update, context):
     """Обрабатывает ввод даты присяги"""
     text = update.message.text.strip()
@@ -548,12 +590,48 @@ async def handle_oath_input(update, context):
         reply_markup=create_army_keyboard()
     )
 
+async def handle_start_date_input(update, context):
+    """Обрабатывает ввод даты начала службы"""
+    text = update.message.text.strip()
+
+    if text == "◀️ Назад в меню":
+        context.user_data["waiting_for_start_date"] = False
+        await update.message.reply_text("Возвращаемся в меню 💕", reply_markup=create_main_keyboard())
+        return
+
+    parsed = parse_date(text)
+    if not parsed:
+        await update.message.reply_text(
+            "😕 Не понял дату, солнышко)) Напиши в формате ДД.ММ.ГГГГ, например 30.11.2026",
+            reply_markup=create_army_keyboard()
+        )
+        return
+
+    army_data = load_army_data()
+    army_data["start_date"] = parsed.strftime("%d.%m.%Y")
+    save_army_data(army_data)
+
+    context.user_data["waiting_for_start_date"] = False
+
+    demob_date = parsed.date() + timedelta(days=ARMY_SERVICE_DAYS)
+    await update.message.reply_text(
+        f"📆 Дата начала службы сохранена: {parsed.strftime('%d.%m.%Y')}\n"
+        f"🎯 Значит, дембель будет: {demob_date.strftime('%d.%m.%Y')}\n"
+        f"Я тобой очень горжусь, Нинуль))💕",
+        reply_markup=create_army_keyboard()
+    )
+
 async def handle_message(update, context):
     user_text = update.message.text
 
     # Ввод присяги
     if context.user_data.get("waiting_for_oath"):
         await handle_oath_input(update, context)
+        return
+
+    # Ввод даты начала службы
+    if context.user_data.get("waiting_for_start_date"):
+        await handle_start_date_input(update, context)
         return
 
     # Погода
@@ -601,6 +679,10 @@ async def handle_message(update, context):
         await army_set_oath(update, context)
     elif user_text == "Удалить присягу":
         await army_delete_oath(update, context)
+    elif user_text == "Ввести дату службы":
+        await army_set_start_date(update, context)
+    elif user_text == "Удалить дату службы":
+        await army_delete_start_date(update, context)
     elif user_text == "◀️ Назад в меню":
         await update.message.reply_text("Возвращаемся в меню 💕", reply_markup=create_main_keyboard())
     elif any(word in user_text.lower() for word in ['привет', 'пивет', 'hi', 'здаров']):
@@ -674,8 +756,8 @@ async def send_holiday_reminders(context: ContextTypes.DEFAULT_TYPE):
             await send_message_to_all_chats(context, message, f"праздничное уведомление для {holiday_name}")
 
     # Дембель: за день и в день
-    demob_date = ARMY_START_DATE.date() + timedelta(days=ARMY_SERVICE_DAYS)
-    days_until_demob = (demob_date - current_date).days
+    stats = get_army_stats()
+    days_until_demob = stats["days_left"]
 
     if days_until_demob == 1:
         await send_message_to_all_chats(context, ARMY_DEMOB_MESSAGES["day_before"], "преддембельское уведомление")
@@ -740,7 +822,7 @@ def main():
         print("✅ Бот запущен!")
         print("📅 Уведомления: 13:00 и 00:00 по Москве")
         print("🌤 Добавлена погода (Open-Meteo, без ключа)")
-        print("🪖 Добавлена армия (дембель, присяга)")
+        print("🪖 Добавлена армия (дембель, присяга, дата начала службы)")
         print("🚀 Бот готов к работе!")
 
         application.run_polling(allowed_updates=["message", "callback_query"])
